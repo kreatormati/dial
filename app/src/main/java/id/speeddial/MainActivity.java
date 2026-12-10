@@ -10,6 +10,12 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
+import android.util.Base64;
+import java.io.*;
+import java.net.*;
 
 /* Item: {"n": nama, "u": url} atau {"n": nama, "c": [isi folder]} */
 public class MainActivity extends Activity {
