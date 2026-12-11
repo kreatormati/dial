@@ -8,6 +8,11 @@ import android.os.Bundle;
 import android.util.Base64;
 import android.view.*;
 import android.widget.*;
+import androidx.appcompat.widget.SearchView;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
+import com.google.android.material.navigation.NavigationBarView;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.color.DynamicColors;
@@ -28,6 +33,15 @@ public class MainActivity extends AppCompatActivity {
     private MaterialToolbar bar;
     private GridView grid;
 
+    private final ArrayList<JSONObject> shown = new ArrayList<>();
+    private final Set<JSONObject> selected = new HashSet<>();
+    private boolean selecting;
+    private String query = "";
+    private int tab = 10;
+    private TextView empty;
+    private LinearLayout panel;
+    private FloatingActionButton fab;
+
     @Override protected void onCreate(Bundle b) {
         DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(b);
@@ -35,44 +49,84 @@ public class MainActivity extends AppCompatActivity {
         catch (JSONException e) { root = new JSONArray(); }
 
         bar = new MaterialToolbar(this);
-        bar.setBackgroundColor(color(bar, com.google.android.material.R.attr.colorSurfaceContainer));
         bar.setNavigationOnClickListener(v -> onBackPressed());
         Menu m = bar.getMenu();
-        m.add(0, 1, 0, "+ Situs").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-        m.add(0, 2, 0, "+ Folder").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-        m.add(0, 3, 0, "Ekspor");
-        m.add(0, 4, 0, "Impor (ganti semua)");
+        SearchView search = new SearchView(this);
+        search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
+            public boolean onQueryTextSubmit(String q) { return true; }
+            public boolean onQueryTextChange(String q) { query = q.toLowerCase(); refresh(); return true; }
+        });
+        MenuItem find = m.add(0, 1, 0, "Cari").setIcon(R.drawable.ic_search).setActionView(search);
+        find.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
+        m.add(0, 2, 0, "Pilih").setIcon(R.drawable.ic_select).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+        m.add(0, 3, 0, "Pindahkan terpilih");
+        m.add(0, 4, 0, "Hapus terpilih");
+        m.add(0, 5, 0, "Urutkan A-Z");
         bar.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
-            if (id == 3) pick(Intent.ACTION_CREATE_DOCUMENT, "application/json", 2);
-            else if (id == 4) pick(Intent.ACTION_OPEN_DOCUMENT, "*/*", 3);
-            else edit(null, id == 2);
-            return true;
+            if (id == 2) { selecting = !selecting; selected.clear(); refresh(); }
+            else if (id == 3) move(new ArrayList<>(selected));
+            else if (id == 4) delete(new ArrayList<>(selected));
+            else if (id == 5) sort();
+            return id != 1;
         });
 
         grid = new GridView(this);
-        grid.setNumColumns(GridView.AUTO_FIT);
-        grid.setColumnWidth(dp(84));
-        grid.setVerticalSpacing(dp(20));
-        grid.setPadding(dp(8), dp(20), dp(8), dp(20));
+        grid.setNumColumns(5);
+        grid.setVerticalSpacing(dp(24));
+        grid.setPadding(dp(4), dp(12), dp(4), dp(96));
         grid.setClipToPadding(false);
-        grid.setOnItemClickListener((p, v, i, id) -> open(current().optJSONObject(i)));
-        grid.setOnItemLongClickListener((p, v, i, id) -> { actions(i); return true; });
-        TextView empty = new TextView(this);
-        empty.setText("Masih kosong. Tambahkan situs atau folder dari bar atas.");
+        grid.setOnItemClickListener((p, v, i, id) -> {
+            JSONObject o = shown.get(i);
+            if (!selecting) open(o);
+            else { if (!selected.remove(o)) selected.add(o); refresh(); }
+        });
+        grid.setOnItemLongClickListener((p, v, i, id) -> { actions(shown.get(i)); return true; });
+        empty = new TextView(this);
         empty.setGravity(Gravity.CENTER);
-        empty.setPadding(dp(32), 0, dp(32), 0);
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(24), dp(16), dp(24), 0);
+        fab = new FloatingActionButton(this);
+        fab.setImageResource(R.drawable.ic_add);
+        fab.setContentDescription("Tambah");
+        fab.setOnClickListener(v -> new MaterialAlertDialogBuilder(this)
+            .setItems(new String[]{"Situs", "Folder"}, (d, w) -> edit(null, w == 1)).show());
         FrameLayout frame = new FrameLayout(this);
         frame.addView(grid);
         frame.addView(empty);
-        grid.setEmptyView(empty);
+        frame.addView(panel);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        corner.setMargins(dp(16), dp(16), dp(16), dp(16));
+        frame.addView(fab, corner);
+
+        BottomNavigationView nav = new BottomNavigationView(this);
+        nav.setLabelVisibilityMode(NavigationBarView.LABEL_VISIBILITY_LABELED);
+        String[] titles = {"Home", "Sites", "Settings", "About"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_apps, R.drawable.ic_settings, R.drawable.ic_info};
+        for (int i = 0; i < 4; i++) nav.getMenu().add(0, 10 + i, i, titles[i]).setIcon(icons[i]);
+        nav.setOnItemSelectedListener(item -> {
+            tab = item.getItemId();
+            path.clear(); selected.clear(); selecting = false;
+            find.collapseActionView();
+            refresh();
+            return true;
+        });
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.addView(bar);
         page.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(nav);
         setContentView(page);
         refresh();
+    }
+
+    private void button(String text, Runnable action) {
+        MaterialButton b = new MaterialButton(this);
+        b.setText(text);
+        b.setOnClickListener(v -> action.run());
+        panel.addView(b, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -83,15 +137,45 @@ public class MainActivity extends AppCompatActivity {
         return path.isEmpty() ? root : path.get(path.size() - 1).optJSONArray("c");
     }
 
+    private void collect(JSONArray list, List<JSONObject> out) {
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o.has("c")) collect(o.optJSONArray("c"), out);
+            else out.add(o);
+        }
+    }
+
     private void refresh() {
-        final JSONArray list = current();
+        boolean list = tab < 12;
+        shown.clear();
+        if (tab == 11 || !query.isEmpty()) collect(root, shown);
+        else for (int i = 0; i < current().length(); i++) shown.add(current().optJSONObject(i));
+        if (!query.isEmpty()) shown.removeIf(o -> !(o.optString("n") + " " + o.optString("u")).toLowerCase().contains(query));
+        grid.setVisibility(list ? View.VISIBLE : View.GONE);
+        fab.setVisibility(list ? View.VISIBLE : View.GONE);
+        panel.setVisibility(list ? View.GONE : View.VISIBLE);
+        empty.setVisibility(list && shown.isEmpty() ? View.VISIBLE : View.GONE);
+        empty.setText(query.isEmpty() ? "Ketuk + untuk menambah" : "Tidak ditemukan");
+        panel.removeAllViews();
+        if (tab == 12) {
+            button("Ekspor daftar", () -> pick(Intent.ACTION_CREATE_DOCUMENT, "application/json", 2));
+            button("Impor (ganti semua)", () -> pick(Intent.ACTION_OPEN_DOCUMENT, "*/*", 3));
+        } else if (tab == 13) {
+            TextView about = new TextView(this);
+            about.setText("Speed Dial 3.0\\nPintasan situs dengan folder.");
+            panel.addView(about);
+        }
         grid.setAdapter(new BaseAdapter() {
-            public int getCount() { return list.length(); }
-            public Object getItem(int i) { return list.opt(i); }
+            public int getCount() { return shown.size(); }
+            public Object getItem(int i) { return shown.get(i); }
             public long getItemId(int i) { return i; }
-            public View getView(int i, View old, ViewGroup parent) { return tile(list.optJSONObject(i)); }
+            public View getView(int i, View old, ViewGroup parent) { return tile(shown.get(i)); }
         });
-        bar.setTitle(path.isEmpty() ? "Speed Dial" : path.get(path.size() - 1).optString("n"));
+        for (int id = 1; id <= 5; id++)
+            bar.getMenu().findItem(id).setVisible(list && (id != 3 && id != 4 || selecting));
+        bar.setTitle(selecting ? selected.size() + " dipilih"
+            : !path.isEmpty() ? path.get(path.size() - 1).optString("n")
+            : new String[]{"Speed Dial", "Sites", "Settings", "About"}[tab - 10]);
         if (path.isEmpty()) bar.setNavigationIcon(null);
         else bar.setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material);
     }
@@ -105,11 +189,13 @@ public class MainActivity extends AppCompatActivity {
 
         FrameLayout icon = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(20));
+        bg.setCornerRadius(dp(10));
         bg.setColor(color(grid, folder
             ? com.google.android.material.R.attr.colorTertiaryContainer
             : com.google.android.material.R.attr.colorPrimaryContainer));
         icon.setBackground(bg);
+        icon.setClipToOutline(true);
+        box.setAlpha(selected.contains(item) ? 0.35f : 1f);
 
         if (folder || item.has("i")) {
             ImageView image = new ImageView(this);
@@ -120,24 +206,25 @@ public class MainActivity extends AppCompatActivity {
                 byte[] data = Base64.decode(item.optString("i"), Base64.DEFAULT);
                 image.setImageBitmap(BitmapFactory.decodeByteArray(data, 0, data.length));
             }
-            icon.addView(image, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+            icon.addView(image, new FrameLayout.LayoutParams(dp(folder ? 24 : 40), dp(folder ? 24 : 40), Gravity.CENTER));
         } else {
             TextView letter = new TextView(this);
             letter.setText(name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase());
-            letter.setTextSize(24);
+            letter.setTextSize(18);
             letter.setTextColor(color(grid, com.google.android.material.R.attr.colorOnPrimaryContainer));
             letter.setGravity(Gravity.CENTER);
             icon.addView(letter, new FrameLayout.LayoutParams(-1, -1));
         }
-        box.addView(icon, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        box.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         TextView label = new TextView(this);
         label.setText(name);
         label.setMaxLines(1);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER);
-        label.setTextColor(color(grid, com.google.android.material.R.attr.colorOnSurface));
-        label.setPadding(0, dp(6), 0, 0);
+        label.setTextColor(color(grid, com.google.android.material.R.attr.colorOnSurfaceVariant));
+        label.setTextSize(12);
+        label.setPadding(dp(2), dp(12), dp(2), 0);
         box.addView(label);
         return box;
     }
@@ -198,52 +285,86 @@ public class MainActivity extends AppCompatActivity {
         return e;
     }
 
-    private void actions(int i) {
-        JSONObject item = current().optJSONObject(i);
+    private JSONArray parentOf(JSONArray list, JSONObject item) {
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o == item) return list;
+            JSONArray found = o.has("c") ? parentOf(o.optJSONArray("c"), item) : null;
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private int indexOf(JSONArray list, JSONObject item) {
+        for (int i = 0; i < list.length(); i++) if (list.opt(i) == item) return i;
+        return -1;
+    }
+
+    private void actions(JSONObject item) {
         List<String> options = new ArrayList<>(Arrays.asList("Ubah", "Pindah ke folder", "Geser ke depan", "Hapus"));
         if (!item.has("c")) options.add("Ikon dari galeri");
         new MaterialAlertDialogBuilder(this).setTitle(item.optString("n"))
             .setItems(options.toArray(new String[0]), (d, which) -> {
                 if (which == 0) edit(item, item.has("c"));
-                else if (which == 1) move(i, item);
-                else if (which == 2 && i > 0) {
-                    try {
-                        current().put(i, current().opt(i - 1));
-                        current().put(i - 1, item);
-                    } catch (JSONException e) { throw new RuntimeException(e); }
+                else if (which == 1) move(Collections.singletonList(item));
+                else if (which == 2) {
+                    JSONArray list = parentOf(root, item);
+                    int i = indexOf(list, item);
+                    if (i == 0) return;
+                    try { list.put(i, list.opt(i - 1)); list.put(i - 1, item); }
+                    catch (JSONException e) { throw new RuntimeException(e); }
                     save();
-                } else if (which == 3) {
-                    new MaterialAlertDialogBuilder(this)
-                        .setMessage("Hapus " + item.optString("n") + (item.has("c") ? " beserta isinya?" : "?"))
-                        .setNegativeButton("Batal", null)
-                        .setPositiveButton("Hapus", (x, y) -> { current().remove(i); save(); })
-                        .show();
-                } else if (which == 4) {
-                    target = item;
-                    pick(Intent.ACTION_OPEN_DOCUMENT, "image/*", 1);
-                }
+                } else if (which == 3) delete(Collections.singletonList(item));
+                else { target = item; pick(Intent.ACTION_OPEN_DOCUMENT, "image/*", 1); }
             }).show();
     }
 
-    private void folders(JSONArray list, String prefix, JSONObject skip, List<String> names, List<JSONArray> targets) {
+    private void remove(JSONObject item) {
+        JSONArray list = parentOf(root, item);
+        if (list != null) list.remove(indexOf(list, item));
+    }
+
+    private void delete(List<JSONObject> items) {
+        if (items.isEmpty()) return;
+        new MaterialAlertDialogBuilder(this)
+            .setMessage("Hapus " + items.size() + " item? Isi folder ikut terhapus.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus", (d, w) -> {
+                for (JSONObject o : items) remove(o);
+                selected.clear(); selecting = false;
+                save();
+            }).show();
+    }
+
+    private void sort() {
+        JSONArray list = current();
+        List<JSONObject> items = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) items.add(list.optJSONObject(i));
+        items.sort((a, b) -> a.optString("n").compareToIgnoreCase(b.optString("n")));
+        try { for (int i = 0; i < items.size(); i++) list.put(i, items.get(i)); }
+        catch (JSONException e) { throw new RuntimeException(e); }
+        save();
+    }
+
+    private void folders(JSONArray list, String prefix, List<JSONObject> skip, List<String> names, List<JSONArray> targets) {
         names.add(prefix);
         targets.add(list);
         for (int i = 0; i < list.length(); i++) {
             JSONObject o = list.optJSONObject(i);
-            if (o != skip && o.has("c"))
+            if (!skip.contains(o) && o.has("c"))
                 folders(o.optJSONArray("c"), prefix + " / " + o.optString("n"), skip, names, targets);
         }
     }
 
-    private void move(int i, JSONObject item) {
+    private void move(List<JSONObject> items) {
+        if (items.isEmpty()) return;
         List<String> names = new ArrayList<>();
         List<JSONArray> targets = new ArrayList<>();
-        folders(root, "Beranda", item, names, targets);
+        folders(root, "Beranda", items, names, targets);
         new MaterialAlertDialogBuilder(this).setTitle("Pindah ke")
             .setItems(names.toArray(new String[0]), (d, w) -> {
-                if (targets.get(w) == current()) return;
-                current().remove(i);
-                targets.get(w).put(item);
+                for (JSONObject o : items) { remove(o); targets.get(w).put(o); }
+                selected.clear(); selecting = false;
                 save();
             }).show();
     }
